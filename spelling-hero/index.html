@@ -27,6 +27,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px;mar
 .hright{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .stars{font-family:var(--en);font-weight:800;font-size:19px;background:var(--card);border:3px solid var(--sun);border-radius:999px;padding:2px 12px;box-shadow:0 3px 0 var(--sun-d);white-space:nowrap}
 .lvline{margin-top:3px;font-size:13px;font-weight:800;color:#fff;border-radius:99px;padding:2px 10px;display:inline-block;white-space:nowrap}
+.lvfixed{border-radius:14px;padding:12px;margin:6px 0 14px;text-align:center;font-weight:800;font-size:17px;color:#fff}
 .who{border:0;background:#F4F0FF;color:var(--grape);border-radius:99px;padding:5px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:3px solid var(--line);display:flex;justify-content:center;z-index:10}
 nav .in{display:flex;max-width:560px;width:100%}
@@ -196,12 +197,8 @@ textarea.field{min-height:92px;resize:vertical;font-family:var(--en),var(--zh)}
       <input class="field" id="regName" maxlength="12" placeholder="例如：王小明">
       <label class="lab">年齡</label>
       <select class="field" id="regAge"></select>
-      <label class="lab">難度 <span style="color:var(--soft);font-weight:600;font-size:13px" id="regRec"></span></label>
-      <div class="seg" id="segRegLevel">
-        <button data-v="1">難度 1<small>小三－小四</small></button>
-        <button data-v="2">難度 2<small>小五－國一</small></button>
-        <button data-v="3">難度 3<small>國一－國三</small></button>
-      </div>
+      <label class="lab">難度 <span style="color:var(--soft);font-weight:600;font-size:13px">（依年齡自動決定）</span></label>
+      <div class="lvfixed" id="regRec"></div>
       <div class="note hidden" id="regErr"></div>
       <button class="btn sun block" id="regBtn">開始挑戰！</button>
       <div class="row hidden" id="editRow" style="margin-top:12px">
@@ -222,12 +219,8 @@ textarea.field{min-height:92px;resize:vertical;font-family:var(--en),var(--zh)}
         <button data-v="book">📷 我的單字本</button>
       </div>
       <div id="bankBox">
-        <label class="lab">難度</label>
-        <div class="seg" id="segLevelQ">
-          <button data-v="1">難度 1<small>小三－小四</small></button>
-          <button data-v="2">難度 2<small>小五－國一</small></button>
-          <button data-v="3">難度 3<small>國一－國三</small></button>
-        </div>
+        <label class="lab">難度 <span style="color:var(--soft);font-weight:600;font-size:13px">（依年齡自動決定）</span></label>
+        <div class="lvfixed" id="setupLv"></div>
         <label class="check"><input type="checkbox" id="lowerToo"> 也出比較簡單的字</label>
         <label class="lab">單字種類 <span style="color:var(--soft);font-weight:600;font-size:13px">（可複選）</span></label>
         <div class="chipsel" id="catChips"></div>
@@ -448,7 +441,9 @@ function burst(el){
     document.body.appendChild(s); setTimeout(()=>s.remove(),1000); }
 }
 function cleanWord(w){ return String(w||"").trim().replace(/\s+/g," ").replace(/[^A-Za-z'. \-]/g,"").slice(0,30); }
-function recLevel(age){ age=Number(age); if(age<=10) return [1]; if(age<=12) return [2]; if(age===13) return [2,3]; return [3]; }
+function recLevel(age){ age=Number(age); if(age<=10) return [1]; if(age<=13) return [2]; return [3]; }
+function levelOf(age){ return recLevel(age)[0]; }
+const LV_SHORT={1:"小三－小四",2:"小五－國一",3:"國一－國三"};
 
 /* dates (device local time) */
 function pad(n){ return String(n).padStart(2,"0"); }
@@ -502,6 +497,8 @@ const local = loadLocal();
 if(local) state = Object.assign(state, local);
 else { try{ const v1=JSON.parse(localStorage.getItem("spellingHero.v1")||"null"); if(v1&&Array.isArray(v1.words)) state.words=v1.words.map(w=>({id:w.id,word:w.word,zh:w.zh||"",syl:w.syl,added:w.added||Date.now()})); }catch(e){} }
 function me(){ return state.current && state.players[state.current] || null; }
+function fixLevels(){ Object.values(state.players||{}).forEach(p=>{ const l=recLevel(p.age)[0]; if(p.level!==l) p.level=l; }); }
+fixLevels();
 function newPlayer(name, age, level){
   return { key: rid(), name, age:Number(age), level:Number(level), stars:0, picked:{bank:[],book:[]}, stats:{}, claimed:[], badges:{d:0,w:0,m:0}, cats:[], periods:{d:{},w:{},m:{}}, created:Date.now() };
 }
@@ -563,7 +560,7 @@ let cloudReady = (async function initCloud(){
         (state.words||[]).forEach(w=>{ if(!keys.has(w.word.toLowerCase())){ words.push(w); changed=true; } });
         const players = c.players;
         Object.values(state.players||{}).forEach(p=>{ if(!players[p.key]){ players[p.key]=p; changed=true; } });
-        state.words=words; state.players=players;
+        state.words=words; state.players=players; fixLevels();
         if(!state.current || !players[state.current]) state.current = c.current && players[c.current] ? c.current : state.current;
         saveLocal(); setSync("☁️ 已同步，換裝置也看得到");
         if(changed) save();
@@ -611,7 +608,6 @@ function renderHeader(){
   $("starCount").textContent = p ? p.stars : 0;
   if(p){ const b=p.badges||{}; const bd=(b.d?" 🥇"+b.d:"")+(b.w?" 🏅"+b.w:"")+(b.m?" 👑"+b.m:"");
     $("whoBtn").textContent = "👤 "+p.name+bd;
-    const LV_SHORT={1:"小三－小四",2:"小五－國一",3:"國一－國三"};
     $("lvLine").textContent="難度 "+p.level+"・"+LV_SHORT[p.level]; $("lvLine").className="lvline lv"+p.level;
     $("subLine").classList.add("hidden"); }
   else { $("whoBtn").textContent="👤 登入"; $("lvLine").className="lvline hidden"; $("subLine").classList.remove("hidden"); }
@@ -632,11 +628,10 @@ function showView(v){
 }
 
 /* ---------- LOGIN ---------- */
-const regLevel = seg("segRegLevel");
 for(let a=6;a<=15;a++){ const o=document.createElement("option"); o.value=a; o.textContent=a+" 歲"; $("regAge").appendChild(o); }
 $("regAge").value="9";
 let editing=null;
-function updateRec(){ const r=recLevel($("regAge").value); $("regRec").textContent = "（建議："+r.map(x=>"難度 "+x).join(" 或 ")+"）"; if(!editing || editing.age!==Number($("regAge").value)) regLevel.set(r[0]); }
+function updateRec(){ const l=levelOf($("regAge").value); $("regRec").textContent="難度 "+l+"・"+LV_SHORT[l]; $("regRec").className="lvfixed lv"+l; }
 $("regAge").onchange = updateRec;
 function showLogin(editKey){
   editing = editKey ? state.players[editKey] : null;
@@ -653,7 +648,7 @@ function showLogin(editKey){
   $("regBtn").textContent = editing ? "儲存" : "開始挑戰！";
   $("editRow").classList.toggle("hidden", !editing);
   $("regErr").classList.add("hidden");
-  if(editing){ $("regName").value=editing.name; $("regAge").value=String(editing.age); updateRec(); regLevel.set(editing.level); }
+  if(editing){ $("regName").value=editing.name; $("regAge").value=String(editing.age); updateRec(); }
   else { $("regName").value=""; updateRec(); }
   showViewRaw("login");
 }
@@ -662,12 +657,12 @@ $("regBtn").onclick = ()=>{
   const name=$("regName").value.trim().replace(/\s+/g," ").slice(0,12);
   const err=t=>{ $("regErr").textContent=t; $("regErr").classList.remove("hidden"); };
   if(!name) return err("請輸入姓名");
-  const age=Number($("regAge").value), level=Number(regLevel.get()||recLevel(age)[0]);
+  const age=Number($("regAge").value), level=levelOf(age);
   const dup=Object.values(state.players).find(p=>p.name===name && (!editing || p.key!==editing.key));
   if(dup) return err("這個名字已經有人用了，請點上面的名字登入，或換個名字");
   if(editing){ editing.name=name; editing.age=age; editing.level=level; state.current=editing.key; }
   else { const p=newPlayer(name,age,level); state.players[p.key]=p; state.current=p.key; }
-  save(); scoresDirty(); renderHeader(); levelQ.set(level); showView("play");
+  save(); scoresDirty(); renderHeader(); showView("play");
   toast(editing ? "已更新資料" : "歡迎 "+name+"！你的難度是 "+level);
   editing=null;
 };
@@ -678,7 +673,6 @@ $("regDelete").onclick = ()=> askConfirm("要刪除玩家「"+editing.name+"」�
 
 /* ---------- PLAY setup ---------- */
 const srcSeg = seg("segSrc", ()=>renderSetup());
-const levelQ = seg("segLevelQ", ()=>renderSetup());
 const pickSeg = seg("segPick", ()=>renderSetup());
 const modeSeg = seg("segMode", v=>$("levelBox").classList.toggle("hidden", v==="type"));
 const countSeg = seg("segCount"), lettersSeg = seg("segLevel");
@@ -695,7 +689,7 @@ function renderCats(){
 function currentPool(){
   if(srcSeg.get()==="book") return state.words.map(w=>({ id:"k:"+w.id, word:w.word, zh:w.zh, syl:w.syl, src:"book" }));
   if(!BANK) return [];
-  const lv=Number(levelQ.get()||1), lower=$("lowerToo").checked, cats=new Set(selectedCats());
+  const lv=me()?me().level:1, lower=$("lowerToo").checked, cats=new Set(selectedCats());
   return BANK.filter(w=>(lower? w.lv<=lv : w.lv===lv) && (!cats.size || cats.has(w.cat)))
     .map(w=>({ id:"b:"+w.word.toLowerCase(), word:w.word, zh:w.zh, syl:null, src:"bank", cat:w.cat }));
 }
@@ -707,7 +701,7 @@ async function renderSetup(){
   await bankReady;
   const isBank = srcSeg.get()==="bank";
   $("bankBox").classList.toggle("hidden", !isBank);
-  if(isBank){ if(!levelQ.get()) levelQ.set(p.level); renderCats(); }
+  if(isBank){ $("setupLv").textContent="難度 "+p.level+"・"+LV_SHORT[p.level]; $("setupLv").className="lvfixed lv"+p.level; renderCats(); }
   const pool=currentPool();
   $("poolInfo").textContent = isBank
     ? (BANK.length ? `這個範圍有 ${pool.length} 個單字。` : "內建題庫載入失敗，請重新整理。")
@@ -1085,7 +1079,7 @@ $("cYes").onclick=()=>{ const cb=confirmCb; confirmCb=null; $("confirmModal").cl
 let awardsChecked=false;
 async function afterLoad(){
   renderHeader();
-  if(me()){ levelQ.set(me().level); rankLv.set(me().level); }
+  if(me()) rankLv.set(me().level);
   if(curView==="login" && me() && !editing) showView("play");
   if(curView==="play") renderSetup();
   if(!awardsChecked && me()){ awardsChecked=true; ENTRIES=await fetchEntries(); checkAwards(); }
