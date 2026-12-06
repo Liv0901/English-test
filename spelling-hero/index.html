@@ -26,6 +26,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px;mar
 .logo small{display:block;font-family:var(--en);color:var(--soft);font-weight:700;font-size:13px;letter-spacing:.5px}
 .hright{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 .stars{font-family:var(--en);font-weight:800;font-size:19px;background:var(--card);border:3px solid var(--sun);border-radius:999px;padding:2px 12px;box-shadow:0 3px 0 var(--sun-d);white-space:nowrap}
+.lvline{margin-top:3px;font-size:13px;font-weight:800;color:#fff;border-radius:99px;padding:2px 10px;display:inline-block;white-space:nowrap}
 .who{border:0;background:#F4F0FF;color:var(--grape);border-radius:99px;padding:5px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:3px solid var(--line);display:flex;justify-content:center;z-index:10}
 nav .in{display:flex;max-width:560px;width:100%}
@@ -174,7 +175,7 @@ textarea.field{min-height:92px;resize:vertical;font-family:var(--en),var(--zh)}
         <circle cx="19.5" cy="20.5" r="1.6" fill="#2B2A4C"/><circle cx="26.5" cy="20.5" r="1.6" fill="#2B2A4C"/>
         <path d="M20 24.5q3 2.6 6 0" stroke="#2B2A4C" stroke-width="1.6" fill="none" stroke-linecap="round"/>
       </svg>
-      <div><h1>拼字小勇士</h1><small>SPELLING HERO</small></div>
+      <div><h1>拼字小勇士</h1><small id="subLine">SPELLING HERO</small><div class="lvline hidden" id="lvLine"></div></div>
     </div>
     <div class="hright">
       <div class="stars">⭐ <span id="starCount">0</span></div>
@@ -609,8 +610,11 @@ function renderHeader(){
   const p=me();
   $("starCount").textContent = p ? p.stars : 0;
   if(p){ const b=p.badges||{}; const bd=(b.d?" 🥇"+b.d:"")+(b.w?" 🏅"+b.w:"")+(b.m?" 👑"+b.m:"");
-    $("whoBtn").textContent = "👤 "+p.name+" · 難度"+p.level+bd; }
-  else $("whoBtn").textContent="👤 登入";
+    $("whoBtn").textContent = "👤 "+p.name+bd;
+    const LV_SHORT={1:"小三－小四",2:"小五－國一",3:"國一－國三"};
+    $("lvLine").textContent="難度 "+p.level+"・"+LV_SHORT[p.level]; $("lvLine").className="lvline lv"+p.level;
+    $("subLine").classList.add("hidden"); }
+  else { $("whoBtn").textContent="👤 登入"; $("lvLine").className="lvline hidden"; $("subLine").classList.remove("hidden"); }
 }
 $("whoBtn").onclick = ()=> showLogin();
 $("nav").addEventListener("click", e=>{ const b=e.target.closest("button"); if(!b) return; showView(b.dataset.v); });
