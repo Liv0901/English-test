@@ -28,6 +28,15 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px;mar
 .stars{font-family:var(--en);font-weight:800;font-size:19px;background:var(--card);border:3px solid var(--sun);border-radius:999px;padding:2px 12px;box-shadow:0 3px 0 var(--sun-d);white-space:nowrap}
 .lvline{margin-top:3px;font-size:13px;font-weight:800;color:#fff;border-radius:99px;padding:2px 10px;display:inline-block;white-space:nowrap}
 .lvfixed{border-radius:14px;padding:12px;margin:6px 0 14px;text-align:center;font-weight:800;font-size:17px;color:#fff}
+#segMode{display:grid;grid-template-columns:1fr 1fr}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 8px}
+.choice{border:3px solid var(--line);background:#fff;border-radius:16px;padding:16px 8px;font:inherit;font-size:20px;font-weight:800;color:var(--ink);cursor:pointer;min-height:68px;box-shadow:0 4px 0 var(--line);word-break:break-word}
+.choice.en{font-family:var(--en);font-size:24px}
+.choice:active{transform:translateY(3px);box-shadow:none}
+.choice.ok{border-color:var(--mint);background:#E7FAF1;color:var(--mint-d)}
+.choice.bad{border-color:var(--berry);background:#FFECEC;color:var(--berry-d);opacity:.7}
+.choice.off{opacity:.3;pointer-events:none}
+.zh.en{font-family:var(--en);font-size:40px}
 .who{border:0;background:#F4F0FF;color:var(--grape);border-radius:99px;padding:5px 12px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:3px solid var(--line);display:flex;justify-content:center;z-index:10}
 nav .in{display:flex;max-width:560px;width:100%}
@@ -251,8 +260,10 @@ textarea.field{min-height:92px;resize:vertical;font-family:var(--en),var(--zh)}
       </div>
       <label class="lab">玩法</label>
       <div class="seg" id="segMode">
-        <button data-v="tiles" class="on">🔤 點字母</button>
-        <button data-v="type">⌨️ 自己打</button>
+        <button data-v="tiles" class="on">🔤 點字母拼字</button>
+        <button data-v="type">⌨️ 自己打拼字</button>
+        <button data-v="en2zh">🇬🇧 英翻中<small>聽英文選中文</small></button>
+        <button data-v="zh2en">🇹🇼 中翻英<small>聽中文選英文</small></button>
       </div>
       <div id="levelBox">
         <label class="lab">字母難度</label>
@@ -282,6 +293,7 @@ textarea.field{min-height:92px;resize:vertical;font-family:var(--en),var(--zh)}
       </div>
       <div class="slots" id="slots"></div>
       <div class="tiles" id="tiles"></div>
+      <div class="choices hidden" id="choices"></div>
       <input class="typein hidden" id="typeIn" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="type here">
       <div class="feedback" id="fb"></div>
       <div class="row" id="ctrlRow">
@@ -589,17 +601,24 @@ function getSample(){
   return samplePromise;
 }
 (async()=>{ try{ if(window.claude&&claude.use) ttsCap=await claude.use("tts"); }catch(e){} })();
-function speak(text, slow){
+function zhSay(z){ return String(z||"").replace(/[（(][^）)]*[）)]/g,"").replace(/…/g,"").replace(/[；;]/g,"，"); }
+function speak(text, slow, lang){
   if(!text) return;
-  if(ttsCap){ ttsCap.speak(text,{language:"en", rate:slow?0.7:0.95, voice:"airy"}).catch(()=>webSpeak(text,slow)); return; }
-  webSpeak(text,slow);
+  const zh = lang==="zh";
+  if(ttsCap){ ttsCap.speak(text,{language:zh?"zh-TW":"en", rate:slow?0.7:0.95, voice:"airy"}).catch(()=>webSpeak(text,slow,zh)); return; }
+  webSpeak(text,slow,zh);
 }
-function webSpeak(text, slow){
+function webSpeak(text, slow, zh){
   try{ const ss=window.speechSynthesis; if(!ss) return; ss.cancel();
-    const u=new SpeechSynthesisUtterance(text); u.lang="en-US"; u.rate=slow?0.6:0.9;
-    const v=ss.getVoices().find(v=>/^en(-|_)US/i.test(v.lang))||ss.getVoices().find(v=>/^en/i.test(v.lang)); if(v) u.voice=v;
+    const u=new SpeechSynthesisUtterance(text); u.lang=zh?"zh-TW":"en-US"; u.rate=slow?0.6:0.9;
+    const vs=ss.getVoices();
+    const v= zh ? (vs.find(v=>/^zh(-|_)TW/i.test(v.lang))||vs.find(v=>/^zh/i.test(v.lang)))
+                : (vs.find(v=>/^en(-|_)US/i.test(v.lang))||vs.find(v=>/^en/i.test(v.lang)));
+    if(v) u.voice=v;
     ss.speak(u); }catch(e){}
 }
+function isChoice(){ return G && (G.mode==="en2zh"||G.mode==="zh2en"); }
+function sayPrompt(slow){ if(!Q) return; if(G.mode==="zh2en") speak(zhSay(Q.w.zh),slow,"zh"); else speak(Q.w.word,slow); }
 function extractJSON(text){ const a=text.indexOf("["), b=text.lastIndexOf("]"); if(a<0||b<=a) throw new Error("no json"); return JSON.parse(text.slice(a,b+1)); }
 
 /* ---------- header / nav ---------- */
@@ -674,7 +693,7 @@ $("regDelete").onclick = ()=> askConfirm("要刪除玩家「"+editing.name+"」�
 /* ---------- PLAY setup ---------- */
 const srcSeg = seg("segSrc", ()=>renderSetup());
 const pickSeg = seg("segPick", ()=>renderSetup());
-const modeSeg = seg("segMode", v=>$("levelBox").classList.toggle("hidden", v==="type"));
+const modeSeg = seg("segMode", v=>$("levelBox").classList.toggle("hidden", v!=="tiles"));
 const countSeg = seg("segCount"), lettersSeg = seg("segLevel");
 $("lowerToo").onchange = ()=>renderSetup();
 function selectedCats(){ const p=me(); return (p&&Array.isArray(p.cats))?p.cats:[]; }
@@ -760,15 +779,20 @@ function nextQ(){
   if(!G.queue.length) return endGame();
   const w = G.items[G.queue.shift()];
   Q = { w, chars:w.word.split(""), slots:[], tries:0, hints:0, finished:false };
-  $("qZh").textContent = w.zh || "（聽發音拼拼看）";
+  const choice = isChoice();
+  $("qZh").textContent = G.mode==="en2zh" ? w.word : (w.zh || "（聽發音拼拼看）");
+  $("qZh").classList.toggle("en", G.mode==="en2zh");
+  $("sylBtn").classList.toggle("hidden", G.mode==="zh2en");
+  $("slots").classList.toggle("hidden", choice); $("choices").classList.toggle("hidden", !choice);
   $("qSyl").textContent=""; $("sylBtn").textContent="✂️ 音節";
   $("fb").textContent=""; $("fb").className="feedback";
   $("nextRow").classList.add("hidden"); $("ctrlRow").classList.remove("hidden");
   $("barFill").style.width=(G.done.length/G.total*100)+"%";
   $("countTxt").textContent=Math.min(G.done.length+1,G.total)+"/"+G.total;
   const typing = G.mode==="type";
-  $("tiles").classList.toggle("hidden", typing); $("typeIn").classList.toggle("hidden", !typing);
-  $("checkBtn").classList.toggle("hidden", !typing); $("clearBtn").classList.toggle("hidden", typing);
+  $("tiles").classList.toggle("hidden", G.mode!=="tiles"); $("typeIn").classList.toggle("hidden", !typing);
+  $("checkBtn").classList.toggle("hidden", !typing); $("clearBtn").classList.toggle("hidden", G.mode!=="tiles");
+  if(choice){ buildChoices(); setTimeout(()=>sayPrompt(),250); return; }
   Q.slots = Q.chars.map(ch=>/[A-Za-z]/.test(ch) ? {need:ch, tile:null, letter:""} : {fixed:ch});
   if(typing){ $("typeIn").value=""; $("typeIn").disabled=false; renderSlots(true); setTimeout(()=>{ try{$("typeIn").focus();}catch(e){} },50); }
   else {
@@ -778,6 +802,29 @@ function nextQ(){
     renderSlots(); renderTiles();
   }
   setTimeout(()=>speak(w.word),250);
+}
+function buildChoices(){
+  const w=Q.w, en2zh=G.mode==="en2zh";
+  const same=x=> x.word.toLowerCase()===w.word.toLowerCase() || (x.zh||"")===(w.zh||"");
+  let pool=Object.values(G.items).filter(x=>x.zh && !same(x));
+  if(BANK && BANK.length){ const lv=me()?me().level:1; pool=pool.concat(BANK.filter(x=>x.lv<=lv && !same(x))); }
+  const seen=new Set(), opts=[];
+  const add=x=>{ const k=(en2zh?x.zh:x.word.toLowerCase()); if(opts.length<3 && !seen.has(k)){ seen.add(k); opts.push(x); } };
+  if(w.cat!==undefined) shuffle(pool.filter(x=>x.cat===w.cat)).forEach(add);
+  shuffle(pool).forEach(add);
+  const all=shuffle(opts.concat([w]));
+  const box=$("choices"); box.innerHTML="";
+  all.forEach(x=>{ const b=document.createElement("button"); b.className="choice"+(en2zh?"":" en");
+    b.textContent=en2zh?(x.zh||"？"):x.word; if(x===w) b.dataset.ok="1";
+    b.onclick=()=>pickChoice(b); box.appendChild(b); });
+}
+function pickChoice(b){
+  if(Q.finished||b.classList.contains("bad")||b.classList.contains("off")) return;
+  if(b.dataset.ok){ b.classList.add("ok"); [...$("choices").children].forEach(x=>{ if(x!==b) x.classList.add("off"); }); return win(); }
+  b.classList.add("bad"); Q.tries++; penalty($("choices"));
+  $("choices").classList.remove("shake"); void $("choices").offsetWidth; $("choices").classList.add("shake");
+  if(Q.tries>=2){ [...$("choices").children].forEach(x=>{ if(x.dataset.ok) x.classList.add("ok"); else if(!x.classList.contains("bad")) x.classList.add("off"); }); return lose(); }
+  $("fb").textContent="差一點！-1⭐ 再選一次，你可以的！"; $("fb").className="feedback bad";
 }
 function renderSlots(typing){
   const box=$("slots"); box.innerHTML="";
@@ -839,11 +886,11 @@ function win(){
   const gained=Math.max(1, Math.min(G.streak,5)-Q.hints);   // 連對累加：1,2,3,4,5…；每用一次提示 -1（至少 1）
   const p=me(); p.stars+=gained; G.starsEarned+=gained; addPeriodStars(gained); renderHeader(); renderStreak(true);
   addStat(Q.w.word,true); G.done.push(Q.w.id);
-  Q.slots.forEach(s=>{ if(s.need!==undefined) s.state="ok"; }); renderSlots(G.mode==="type");
+  if(!isChoice()){ Q.slots.forEach(s=>{ if(s.need!==undefined) s.state="ok"; }); renderSlots(G.mode==="type"); }
   const c=STREAK_CHEERS[G.streak]||CHEERS[Math.floor(Math.random()*CHEERS.length)];
   const bonus=G.streak>=2?'　🔥連續 '+G.streak+' 題':'';
   $("fb").innerHTML=esc(c[0])+'  +'+gained+'⭐<div class="cheer"><span class="en">'+esc(c[1])+'</span>'+bonus+'</div>';
-  $("fb").className="feedback good pop"; burst($("slots")); speak(c[1]+" "+Q.w.word);
+  $("fb").className="feedback good pop"; burst(isChoice()?$("choices"):$("slots")); speak(c[1]+" "+Q.w.word);
   if(G.mode==="type") $("typeIn").disabled=true;
   finishQ(); save();
 }
@@ -852,20 +899,23 @@ function lose(){
   if(!G.wrong.includes(Q.w.id)) G.wrong.push(Q.w.id);
   if(!G.requeued[Q.w.id]){ G.requeued[Q.w.id]=1; G.queue.push(Q.w.id); G.total++; }
   G.done.push(Q.w.id);
-  $("fb").innerHTML='正確拼法是<div class="answer">'+esc(Q.w.word)+'</div><div style="font-size:14px;color:var(--soft);font-weight:600">'+RETRY_CHEERS[Math.floor(Math.random()*RETRY_CHEERS.length)]+'等一下會再出現一次喔！</div>';
+  $("fb").innerHTML=(isChoice()?'正確答案是<div class="answer">'+esc(Q.w.word)+'　'+esc(Q.w.zh)+'</div>':'正確拼法是<div class="answer">'+esc(Q.w.word)+'</div>')+'<div style="font-size:14px;color:var(--soft);font-weight:600">'+RETRY_CHEERS[Math.floor(Math.random()*RETRY_CHEERS.length)]+'等一下會再出現一次喔！</div>';
   $("fb").className="feedback bad"; speak(Q.w.word,true);
   if(G.mode==="type") $("typeIn").disabled=true;
   finishQ(); save();
 }
 function finishQ(){ $("ctrlRow").classList.add("hidden"); $("nextRow").classList.remove("hidden"); $("barFill").style.width=(G.done.length/G.total*100)+"%"; setTimeout(()=>{ try{$("nextBtn").focus({preventScroll:true});}catch(e){} },50); }
 $("nextBtn").onclick=nextQ;
-$("sayBtn").onclick=()=>Q&&speak(Q.w.word);
-$("slowBtn").onclick=()=>Q&&speak(Q.w.word,true);
+$("sayBtn").onclick=()=>sayPrompt();
+$("slowBtn").onclick=()=>sayPrompt(true);
 $("sylBtn").onclick=()=>{ if(!Q) return;
   if($("qSyl").textContent){ $("qSyl").textContent=""; $("sylBtn").textContent="✂️ 音節"; return; }
   $("qSyl").textContent=Q.w.syl.join(" · "); $("sylBtn").textContent="🙈 收起音節"; speak(Q.w.syl.join(", "),true); };
 $("hintBtn").onclick=()=>{
-  if(!Q||Q.finished) return; Q.hints++;
+  if(!Q||Q.finished) return;
+  if(isChoice()){ const wrong=[...$("choices").children].filter(b=>!b.dataset.ok&&!b.classList.contains("off")&&!b.classList.contains("bad"));
+    if(wrong.length<=1) return toast("剩下的選項要自己選囉！"); Q.hints++; wrong[Math.floor(Math.random()*wrong.length)].classList.add("off"); return; }
+  Q.hints++;
   if(G.mode==="type"){ const cur=$("typeIn").value, w=Q.w.word; let i=0; while(i<cur.length&&i<w.length&&cur[i].toLowerCase()===w[i].toLowerCase()) i++; $("typeIn").value=w.slice(0,Math.min(w.length,i+1)); $("typeIn").focus(); return; }
   const idx=Q.slots.findIndex(s=>s.need!==undefined&&(s.tile===null||s.letter.toLowerCase()!==s.need.toLowerCase())); if(idx<0) return;
   Q.slots.forEach((s,i)=>{ if(i>=idx&&s.tile!==null&&!s.locked){ const t=Q.tiles.find(t=>t.id===s.tile); if(t) t.used=false; s.tile=null; s.letter=""; s.state=""; } });
