@@ -512,16 +512,16 @@ function me(){ return state.current && state.players[state.current] || null; }
 function fixLevels(){ Object.values(state.players||{}).forEach(p=>{ const l=recLevel(p.age)[0]; if(p.level!==l) p.level=l; }); }
 fixLevels();
 function newPlayer(name, age, level){
-  return { key: rid(), name, age:Number(age), level:Number(level), stars:0, picked:{bank:[],book:[]}, stats:{}, claimed:[], badges:{d:0,w:0,m:0}, cats:[], periods:{d:{},w:{},m:{}}, created:Date.now() };
+  return { key: rid(), mod: Date.now(), name, age:Number(age), level:Number(level), stars:0, picked:{bank:[],book:[]}, stats:{}, claimed:[], badges:{d:0,w:0,m:0}, cats:[], periods:{d:{},w:{},m:{}}, created:Date.now() };
 }
 function stat(w){ const p=me(); const s=p&&p.stats[w.toLowerCase()]; return s||[0,0]; }
-function addStat(w, ok){ const p=me(); if(!p) return; const k=w.toLowerCase(); const s=p.stats[k]||[0,0]; ok?s[0]++:s[1]++; p.stats[k]=s; }
+function addStat(w, ok){ const p=me(); if(!p) return; p.mod=Date.now(); const k=w.toLowerCase(); const s=p.stats[k]||[0,0]; ok?s[0]++:s[1]++; p.stats[k]=s; }
 function trimPeriods(per){
   const keep={d:8,w:5,m:3};
   ["d","w","m"].forEach(t=>{ const ks=Object.keys(per[t]||{}).sort(); per[t]=per[t]||{}; ks.slice(0,Math.max(0,ks.length-keep[t])).forEach(k=>delete per[t][k]); });
 }
 function addPeriodStars(delta){
-  const p=me(); if(!p) return; const K=periodKeys();
+  const p=me(); if(!p) return; p.mod=Date.now(); const K=periodKeys();
   ["d","w","m"].forEach(t=>{ const cur=Number(p.periods[t][K[t]]||0); p.periods[t][K[t]] = Math.max(0, cur+delta); });
   trimPeriods(p.periods); scoresDirty();
 }
@@ -534,7 +534,7 @@ setSync("📱 資料存在這台裝置");
 function save(){ saveLocal(); if(!privRef) return; dirtyP=true; clearTimeout(tP); tP=setTimeout(flushP,900); }
 async function flushP(){
   if(!privRef||writingP||!dirtyP) return; writingP=true; dirtyP=false;
-  try{ await privRef.set({ words:state.words, players:state.players, current:state.current, v:2 }); setSync("☁️ 已同步，換裝置也看得到"); }
+  try{ await pullCloud(); await privRef.set({ words:state.words, players:state.players, tomb:state.tomb||{players:[],words:[]}, v:3 }); setSync("☁️ 已同步，換裝置也看得到"); }
   catch(e){ setSync("⚠️ 雲端同步失敗，資料先存在這台裝置"); if(e&&e.code==="invalid_argument") privRef=null; }
   writingP=false; if(dirtyP) flushP();
 }
@@ -550,6 +550,41 @@ async function flushS(){
   catch(e){ if(e&&e.code==="invalid_argument") scoreRef=null; }
   writingS=false; if(dirtyS) flushS();
 }
+/* merge two copies of the data (this device + cloud / other devices) */
+function maxMap(a,b){ const o=Object.assign({},a||{}); Object.keys(b||{}).forEach(k=>{ o[k]=Math.max(Number(o[k])||0, Number(b[k])||0); }); return o; }
+function mergePlayer(a,b){
+  // the copy changed most recently wins (stars can go down when a word is missed, so no max())
+  if(!a) return JSON.parse(JSON.stringify(b)); if(!b) return a;
+  const newer = (b.mod||0)>(a.mod||0) ? b : a, older = newer===a ? b : a;
+  const out = JSON.parse(JSON.stringify(newer));
+  out.badges = maxMap(a.badges,b.badges);
+  out.claimed = [...new Set([...(a.claimed||[]),...(b.claimed||[])])].slice(-60);
+  return out;
+}
+function mergeCloud(c){
+  if(!c) return false;
+  const before = JSON.stringify([state.words.length, state.players]);
+  const tomb = state.tomb = state.tomb || {players:[],words:[]};
+  const ct = c.tomb || {players:[],words:[]};
+  tomb.players=[...new Set([...tomb.players,...(ct.players||[])])].slice(-200);
+  tomb.words=[...new Set([...tomb.words,...(ct.words||[])])].slice(-500);
+  const players = {};
+  const keys = new Set([...Object.keys(state.players||{}), ...Object.keys(c.players||{})]);
+  keys.forEach(k=>{ if(tomb.players.includes(k)) return; players[k]=mergePlayer((state.players||{})[k], (c.players||{})[k]); });
+  state.players = players;
+  const seen=new Set(); const words=[];
+  [...(state.words||[]), ...(Array.isArray(c.words)?c.words:[])].forEach(w=>{ if(!w||!w.word) return; const k=String(w.word).toLowerCase();
+    if(seen.has(k)||tomb.words.includes(k)) return; seen.add(k); words.push({id:w.id||rid(),word:w.word,zh:w.zh||"",syl:w.syl,added:w.added||Date.now()}); });
+  state.words = words;
+  if(state.current && !players[state.current]) state.current=null;
+  fixLevels();
+  return before !== JSON.stringify([state.words.length, state.players]);
+}
+async function pullCloud(){
+  if(!privRef) return false;
+  try{ const snap=await privRef.get(); if(snap.exists){ const ch=mergeCloud(JSON.parse(JSON.stringify(snap.data()||{}))); saveLocal(); if(ch){ renderHeader(); if(curView==="book") renderBook(); } return ch; } }catch(e){}
+  return false;
+}
 let cloudReady = (async function initCloud(){
   try{
     if(!window.claude || !claude.use) return;
@@ -558,32 +593,14 @@ let cloudReady = (async function initCloud(){
     if(!d||!u) return;
     const id = await u.id(); if(!id) return;
     db=d; uid=id;
-    const ref = db.doc("data/users/"+uid+"/wordbook");
+    privRef = db.doc("data/users/"+uid+"/wordbook"); scoreRef = db.doc("scores/"+uid);
     const timer=setTimeout(()=>setSync("⏳ 雲端暫時連不上，資料先存在這台裝置"),10000);
-    const snap = await ref.get(); clearTimeout(timer);
-    privRef = ref; scoreRef = db.doc("scores/"+uid);
-    if(snap.exists){
-      const c = JSON.parse(JSON.stringify(snap.data()||{}));
-      if(c.players){
-        // merge local-only words / players
-        const words = Array.isArray(c.words)?c.words:[];
-        const keys=new Set(words.map(w=>String(w.word).toLowerCase()));
-        let changed=false;
-        (state.words||[]).forEach(w=>{ if(!keys.has(w.word.toLowerCase())){ words.push(w); changed=true; } });
-        const players = c.players;
-        Object.values(state.players||{}).forEach(p=>{ if(!players[p.key]){ players[p.key]=p; changed=true; } });
-        state.words=words; state.players=players; fixLevels();
-        if(!state.current || !players[state.current]) state.current = c.current && players[c.current] ? c.current : state.current;
-        saveLocal(); setSync("☁️ 已同步，換裝置也看得到");
-        if(changed) save();
-      } else {
-        // first run after upgrade: keep the old word book
-        if(Array.isArray(c.words)){ const keys=new Set(state.words.map(w=>w.word.toLowerCase())); c.words.forEach(w=>{ if(w&&w.word&&!keys.has(String(w.word).toLowerCase())) state.words.push({id:w.id||rid(),word:w.word,zh:w.zh||"",syl:w.syl,added:w.added||Date.now()}); }); }
-        save();
-      }
-    } else save();
-    scoresDirty();
+    await pullCloud(); clearTimeout(timer);
+    setSync("☁️ 已同步，換裝置也看得到");
+    save(); scoresDirty();
     afterLoad();
+    // pick up other devices' progress when this page comes back to the front
+    document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible") pullCloud(); });
   }catch(e){ setSync("📱 資料存在這台裝置"); }
 })();
 
@@ -679,7 +696,7 @@ $("regBtn").onclick = ()=>{
   const age=Number($("regAge").value), level=levelOf(age);
   const dup=Object.values(state.players).find(p=>p.name===name && (!editing || p.key!==editing.key));
   if(dup) return err("這個名字已經有人用了，請點上面的名字登入，或換個名字");
-  if(editing){ editing.name=name; editing.age=age; editing.level=level; state.current=editing.key; }
+  if(editing){ editing.name=name; editing.age=age; editing.level=level; editing.mod=Date.now(); state.current=editing.key; }
   else { const p=newPlayer(name,age,level); state.players[p.key]=p; state.current=p.key; }
   save(); scoresDirty(); renderHeader(); showView("play");
   toast(editing ? "已更新資料" : "歡迎 "+name+"！你的難度是 "+level);
@@ -687,6 +704,7 @@ $("regBtn").onclick = ()=>{
 };
 $("regCancel").onclick = ()=>{ editing=null; me()?showView("play"):showLogin(); };
 $("regDelete").onclick = ()=> askConfirm("要刪除玩家「"+editing.name+"」嗎？星星和紀錄都會消失。", ()=>{
+  state.tomb=state.tomb||{players:[],words:[]}; state.tomb.players.push(editing.key);
   delete state.players[editing.key]; if(state.current===editing.key) state.current=null; editing=null;
   save(); scoresDirty(); renderHeader(); showLogin(); });
 
@@ -948,13 +966,13 @@ async function fetchEntries(){
   await cloudReady;
   if(!db){ rankFromCloud=false; return localEntries(); }
   try{
-    await flushS();
+    await pullCloud(); scoresDirty(); dirtyS=true; await flushS();
     const snap = await db.collection("scores").limit(1000).get();
     const out=[];
     snap.docs.forEach(d=>{ const ps=(d.data()||{}).players||{}; Object.keys(ps).forEach(k=>{ const p=ps[k]||{}; if(!p.name) return;
       out.push({ uid:d.id, key:k, name:String(p.name).slice(0,12), level:Number(p.level)||1, d:p.d||{}, w:p.w||{}, m:p.m||{}, badges:p.badges||{} }); }); });
     // my own players always from local state (freshest)
-    const mine=localEntries(); const filtered=out.filter(e=>e.uid!==uid);
+    const mine=localEntries(); const filtered=out.filter(e=>e.uid!==uid);  // own players: merged copy from pullCloud()
     rankFromCloud=true; return filtered.concat(mine);
   }catch(e){ rankFromCloud=false; return localEntries(); }
 }
@@ -1018,7 +1036,7 @@ function checkAwards(){
       const list=ranking(ENTRIES, t, P[t], pl.level); if(!list.length) return;
       if(myScore>=list[0].sc){
         pl.claimed.push(tag); pl.claimed=pl.claimed.slice(-40);
-        pl.stars+=REWARD[t].stars; pl.badges=pl.badges||{d:0,w:0,m:0}; pl.badges[t]=(pl.badges[t]||0)+1;
+        pl.stars+=REWARD[t].stars; pl.mod=Date.now(); pl.badges=pl.badges||{d:0,w:0,m:0}; pl.badges[t]=(pl.badges[t]||0)+1;
         awardQueue.push({ name:pl.name, t, lv:pl.level, sc:myScore });
       }
     });
@@ -1078,7 +1096,8 @@ function renderCands(){
     d.innerHTML='<input type="checkbox"'+(c.on?" checked":"")+'><input class="t en" value="'+esc(c.word)+'"><input class="t" value="'+esc(c.zh)+'" placeholder="中文">'+(c.dup?'<span class="dup">已有</span>':'');
     const [cb,en,zh]=d.querySelectorAll("input"); cb.onchange=()=>c.on=cb.checked; en.oninput=()=>{ c.word=en.value; c.syl=null; }; zh.oninput=()=>c.zh=zh.value; $("cands").appendChild(d); });
 }
-function mkWord(word,zh,syl){ return { id:rid(), word, zh:zh||"", syl:(Array.isArray(syl)&&syl.length)?syl:syllabify(word), added:Date.now() }; }
+function untomb(word){ if(state.tomb) state.tomb.words=state.tomb.words.filter(k=>k!==word.toLowerCase()); }
+function mkWord(word,zh,syl){ untomb(word); return { id:rid(), word, zh:zh||"", syl:(Array.isArray(syl)&&syl.length)?syl:syllabify(word), added:Date.now() }; }
 $("toggleAll").onclick=()=>{ const all=cands.every(c=>c.on); cands.forEach(c=>c.on=!all); renderCands(); };
 $("addCands").onclick=()=>{ let n=0; cands.filter(c=>c.on).forEach(c=>{ const w=cleanWord(c.word); if(!w||hasWord(w)) return; state.words.unshift(mkWord(w,c.zh.trim(),c.syl)); n++; });
   if(!n) return toast("沒有新的單字要加入"); save(); toast("加入了 "+n+" 個單字 🎉"); cands=[]; $("candBox").classList.add("hidden"); $("prev").classList.add("hidden"); };
@@ -1115,7 +1134,7 @@ function renderBook(){
   list.forEach(w=>{ const st=stat(w.word); const li=document.createElement("li");
     li.innerHTML='<button class="icon" title="發音">🔊</button><div><div class="w">'+esc(w.word)+'</div><div class="m">'+esc(w.zh||"—")+' · '+esc((w.syl||[]).join("·"))+'</div></div><span class="s">✅'+st[0]+' ❌'+st[1]+'</span><button class="icon" title="修改">✏️</button><button class="icon" title="刪除">🗑️</button>';
     const [say,edit,del]=li.querySelectorAll("button"); say.onclick=()=>speak(w.word);
-    del.onclick=()=>askConfirm("要把「"+w.word+"」從單字本刪掉嗎？",()=>{ state.words=state.words.filter(x=>x!==w); save(); renderBook(); });
+    del.onclick=()=>askConfirm("要把「"+w.word+"」從單字本刪掉嗎？",()=>{ state.tomb=state.tomb||{players:[],words:[]}; state.tomb.words.push(w.word.toLowerCase()); state.words=state.words.filter(x=>x!==w); save(); renderBook(); });
     edit.onclick=()=>{ li.innerHTML='<input class="field" style="margin:0;font-family:var(--en);font-weight:700" value="'+esc(w.word)+'"><input class="field" style="margin:0" value="'+esc(w.zh)+'" placeholder="中文"><button class="icon">💾</button>';
       const [en,zh]=li.querySelectorAll("input"); li.querySelector("button").onclick=()=>{ const nw=cleanWord(en.value); if(!nw) return toast("英文不能空白"); if(nw!==w.word) w.syl=syllabify(nw); w.word=nw; w.zh=zh.value.trim().slice(0,30); save(); renderBook(); }; };
     ul.appendChild(li); });
@@ -1131,6 +1150,7 @@ async function afterLoad(){
   renderHeader();
   if(me()) rankLv.set(me().level);
   if(curView==="login" && me() && !editing) showView("play");
+  else if(curView==="login" && !editing) showLogin();
   if(curView==="play") renderSetup();
   if(!awardsChecked && me()){ awardsChecked=true; ENTRIES=await fetchEntries(); checkAwards(); }
 }
